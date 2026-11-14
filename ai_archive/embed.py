@@ -157,6 +157,9 @@ class Embedder:
         from sentence_transformers import SentenceTransformer  # 延後 import
         self.device = self._resolve_device()
         self._model = SentenceTransformer(self.model_name, device=self.device)
+        # GPU 用 fp16：快約 3.5 倍、VRAM 少一半，也避免溢出到 WSL shared RAM。CPU 維持 fp32。
+        if str(self._model.device).startswith("cuda"):
+            self._model.half()
 
     @property
     def device_str(self) -> str:
@@ -182,7 +185,10 @@ class Embedder:
             show_progress_bar=show_progress,
             convert_to_numpy=True,
         )
-        return vecs.astype("float32")
+        import numpy as np  # 延後 import
+        vecs = vecs.astype("float32")
+        # fp16 輸出的長度有捨入誤差，轉 float32 後再 normalize 一次
+        return vecs / np.linalg.norm(vecs, axis=1, keepdims=True)
 
     def encode_one(self, text: str):
         return self.encode([text])[0]
