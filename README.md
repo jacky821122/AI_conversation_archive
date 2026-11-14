@@ -69,6 +69,9 @@ python -m ai_archive.cli web               # 啟動 localhost web 介面
 Codex 對應旗標為 `--codex-path <dir>`、`--codex-exclude-prompts '<前綴1,前綴2>'`。
 可用 `list --platform codex --json` 列出匯入後的 Codex 對話。
 
+`skills/ai-conversation/` 是給 Claude Code / Codex 用的 agent skill（用上面的 `search`/`list`/`get`
+查過往對話）。安裝：把該目錄 symlink 到 `~/.claude/skills/` 或 `~/.codex/skills/`。
+
 試匯入 Codex（獨立輸出，不覆蓋現有語料庫）：
 
 ```bash
