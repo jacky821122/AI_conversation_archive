@@ -213,6 +213,14 @@ Gemini 匯出無 thread 資訊、被切成 1問1答 fragment（394 個）。`sti
 完整刷新順序（含 Gemini 還原）：`ingest`（產 raw jsonl）→ `stitch`（產 threads.json）→
 `ingest`（archive.db 套 overlay）→ `index`（vectors.db 套 overlay）。
 
+**為何用時間 gap，不用語意**：目標是還原「一次坐下來連續聊的」session，不是跨天按主題聚合。先試過
+embedding 候選 + LLM 審判，它靠「之前…」這類回指跨天硬併，對 session 目標嚴重過併。在 2026-05 切片（76 個
+fragment）的人工標註上，timegap F1 0.99、semantic 0.53。標註由 AI 依時間與主題草擬，對 timegap 略有循環，
+所以峰值門檻別盡信，但 semantic 的低分不受影響。
+
+**門檻 60 分（寧漏不過）**：這個門檻零過併、不污染檢索，代價是偶爾把中間停頓 60–75 分的同坐席切成兩段；
+75 分開始過併，120 分明顯變差。純時間 gap 的先天極限是不同主題在門檻內先後問會被併，可接受。
+
 ## RAG 問答（ask）
 
 混合檢索：問題經 bge-m3 向量化 → dense top-k；FTS trigram 命中映射回 chunk；兩條 ranked
@@ -224,7 +232,17 @@ list 用 **RRF（Reciprocal Rank Fusion）** 融合。檢索全在本地，只�
 - **模型生命週期**：web 後端把 bge-m3 的 load／release 做成手動端點 + 閒置自動釋放
   （預設 15 分），避免閒置時長佔 VRAM。CUDA context 綁 process 生命週期，要完全歸零需 restart
   service。
-- **GPU**：本機有 NVIDIA GPU（WSL），bge-m3 自動走 cuda。
+- **GPU**：有 NVIDIA GPU 時 bge-m3 自動走 cuda，並用 fp16（CPU 維持 fp32）。fp32 的 PyTorch 快取會把
+  10 GB 的卡佔滿，只要另有程式佔約 2.4 GB 就溢出到 WSL shared RAM，GPU 顯示 100% 但慢約 8 倍。fp16 全量
+  14146 chunks 約 2 分鐘（fp32 在 GPU 空閒時約 7 分鐘），VRAM 峰值少一半以上；與 fp32 的 cosine 最低
+  0.9995（800 個抽樣）。
+- **佔 VRAM ≠ 耗功率**：release 只還模型權重，殘留的 CUDA context 只是 idle 佔位，不值得為它拆子 process。
+- **模型為何手動載入**：server 若每問都 new `Embedder` 會重載模型（~10–20 秒），所以全 process 共用一份
+  holder；未載入時 `/api/ask` 回 409，不偷吃 VRAM。
+- **ASK_TOKEN 防費用與外呼，不防資料**：GET 端點本就唯讀開放給內網，token 只擋燒額度、以你名義外呼、亂載模型。
+- **索引獨立於 `archive.db`**：`vectors.db` 可單獨重建，不動全文檢索。RAG 的 FTS 半段用 `mode="or"`，抽英數詞
+  與 CJK run 做 OR 檢索，因為整句片語比對對自然語言問句幾乎必 0 命中。
+- **`HF_HUB_OFFLINE=1`**：連 HF metadata 查詢都不發，鎖死隱私邊界；要更新模型才暫時設 0。
 
 ## 依賴分層
 
