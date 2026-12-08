@@ -1,6 +1,6 @@
 # AI Conversation Archive — 使用手冊
 
-把 ChatGPT / Grok / Gemini / Claude Code / Codex 的對話匯出統一成一份個人語料庫，做成可搜尋、
+把 ChatGPT / Grok / Gemini / Claude Code / Codex / Antigravity CLI (agy) 的對話匯出統一成一份個人語料庫，做成可搜尋、
 可問答的第二大腦。
 
 > 本檔是**操作手冊**（怎麼建置、怎麼跑）。專案架構與設計原理見 `ARCHITECTURE.md`；
@@ -44,6 +44,11 @@ Codex 也直接讀本機：預設掃描 `$CODEX_HOME`（未設定則 `~/.codex`�
 工具輸出、推理或子 agent session；headless 噪音可用 `CODEX_EXCLUDE_PROMPTS` 或
 `--codex-exclude-prompts` 依首則 user 訊息前綴排除。
 
+Antigravity CLI（`agy`）同樣直接讀本機：預設掃描 `~/.gemini/antigravity-cli`（可用 `--agy-path`
+或 `AGY_HOME` 覆蓋），從 `brain/<uuid>/.system_generated/logs/transcript_full.jsonl`（缺檔退回
+`transcript.jsonl`）抽對話文字，並唯讀參考同目錄的 `conversation_summaries.db` 取得 `cwd`、
+標題與子 agent 過濾資訊；headless 噪音可用 `AGY_EXCLUDE_PROMPTS` 或 `--agy-exclude-prompts` 排除。
+
 ## 常用指令
 
 ```bash
@@ -62,21 +67,22 @@ python -m ai_archive.cli web               # 啟動 localhost web 介面
 可選全域旗標：`--data <dir>`（預設 `data`）、`--out <dir>`（預設 `out`）、
 `--max-age <分鐘>`（`list`/`search`/`get`/`stats` 前若 `archive.db` 超過該分鐘數未更新，
 先自動跑一次全平台 `ingest`；不給就不自動更新）。
-`--project <子字串>`：只取工作目錄（cwd）含該字串的 Claude Code / Codex 對話，例如
+`--project <子字串>`：只取工作目錄（cwd）含該字串的 Claude Code / Codex / AGY 對話，例如
 `--max-age 60 search "ECC" --project my-repo --json`。
 `ingest` 專屬：`--platforms chatgpt grok`（只處理指定平台）、`--claude-path <dir>`、
 `--claude-exclude-prompts '<前綴1,前綴2>'`（依首則 user 訊息前綴排除 headless 噪音 session）。
-Codex 對應旗標為 `--codex-path <dir>`、`--codex-exclude-prompts '<前綴1,前綴2>'`。
-可用 `list --platform codex --json` 列出匯入後的 Codex 對話。
+Codex 對應旗標為 `--codex-path <dir>`、`--codex-exclude-prompts '<前綴1,前綴2>'`；
+AGY 對應旗標為 `--agy-path <dir>`、`--agy-exclude-prompts '<前綴1,前綴2>'`。
+可用 `list --platform codex --json` 或 `list --platform agy --json` 列出匯入後的對話。
 
-`skills/ai-conversation/` 是給 Claude Code / Codex 用的 agent skill（用上面的 `search`/`list`/`get`
-查過往對話）。安裝：把該目錄 symlink 到 `~/.claude/skills/` 或 `~/.codex/skills/`。
+`skills/ai-conversation/` 是給 Claude Code / Codex / agy 用的 agent skill（用上面的 `search`/`list`/`get`
+查過往對話）。安裝：把該目錄 symlink 到對應工具的 `skills/` 目錄。
 
-試匯入 Codex（獨立輸出，不覆蓋現有語料庫）：
+試匯入 AGY 或 Codex（獨立輸出，不覆蓋現有語料庫）：
 
 ```bash
-uv run python -m ai_archive.cli --out out/codex-preview ingest --platforms codex
-uv run python -m ai_archive.cli --out out/codex-preview list --platform codex --json
+uv run python -m ai_archive.cli --out out/agy-preview ingest --platforms agy
+uv run python -m ai_archive.cli --out out/agy-preview list --platform agy --json
 ```
 
 正式語料庫要保留其他平台，請重跑預設全平台 `ingest`，不要對正式 `out/` 使用
@@ -95,6 +101,7 @@ index    # vectors.db 同樣套 overlay
 
 回歸檢查（Claude parser）：`PYTHONPATH=. python3 scripts/verify_claude_parser.py`。
 Codex parser 與 CLI 回歸：`PYTHONPATH=. uv run python scripts/verify_codex_parser.py`。
+AGY 與其他單元測試：`uv run python -m unittest tests/test_agy_parser.py tests/test_project_filter.py tests/test_truncated_session.py`。
 
 ## Web 介面
 

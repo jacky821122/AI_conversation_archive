@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Callable, Iterator
 
 from ..schema import Conversation
-from . import chatgpt, grok, gemini, claude, codex
+from . import agy, chatgpt, grok, gemini, claude, codex
 
 ParseFn = Callable[[str], Iterator[Conversation]]
 
@@ -19,6 +19,7 @@ REGISTRY: dict[str, ParseFn] = {
     "gemini": gemini.parse,
     "claude": claude.parse,
     "codex": codex.parse,
+    "agy": agy.parse,
 }
 
 

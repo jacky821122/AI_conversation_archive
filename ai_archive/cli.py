@@ -78,6 +78,11 @@ def cmd_ingest(args) -> None:
             os.path.expanduser(args.codex_path))
     if getattr(args, "codex_exclude_prompts", None):
         os.environ["CODEX_EXCLUDE_PROMPTS"] = args.codex_exclude_prompts
+    if getattr(args, "agy_path", None):
+        os.environ["AGY_HOME"] = os.path.abspath(
+            os.path.expanduser(args.agy_path))
+    if getattr(args, "agy_exclude_prompts", None):
+        os.environ["AGY_EXCLUDE_PROMPTS"] = args.agy_exclude_prompts
     jsonl = os.path.join(args.out, "normalized.jsonl")
     db = os.path.join(args.out, "archive.db")
 
@@ -320,12 +325,18 @@ def main(argv=None) -> None:
     pi.add_argument("--codex-exclude-prompts", default=None,
                     help="逗號分隔的首則 user 訊息前綴；排除 headless 噪音 session "
                          "(也可用 CODEX_EXCLUDE_PROMPTS 環境變數)")
+    pi.add_argument("--agy-path", default=None,
+                    help="Antigravity CLI 資料根目錄 (預設 ~/.gemini/antigravity-cli，"
+                         "也可用 AGY_HOME 環境變數)")
+    pi.add_argument("--agy-exclude-prompts", default=None,
+                    help="逗號分隔的首則 user 訊息前綴；排除 headless 噪音 session "
+                         "(也可用 AGY_EXCLUDE_PROMPTS 環境變數)")
     pi.set_defaults(func=cmd_ingest)
 
     ps = sub.add_parser("search", help="全文檢索")
     ps.add_argument("query")
     ps.add_argument("--limit", type=int, default=10)
-    ps.add_argument("--project", help="只搜工作目錄(cwd)含此子字串的對話 (claude/codex)")
+    ps.add_argument("--project", help="只搜工作目錄(cwd)含此子字串的對話 (claude/codex/agy)")
     ps.add_argument("--json", action="store_true", help="輸出 JSON (給 agent 解析)")
     ps.set_defaults(func=cmd_search)
 
@@ -333,7 +344,7 @@ def main(argv=None) -> None:
     pl.add_argument("--platform", choices=list(REGISTRY),
                     help="只列指定平台 (預設全部)")
     pl.add_argument("--month", help="只列某月 YYYY-MM (依 create_time，本地時區)")
-    pl.add_argument("--project", help="只列工作目錄(cwd)含此子字串的對話 (claude/codex)")
+    pl.add_argument("--project", help="只列工作目錄(cwd)含此子字串的對話 (claude/codex/agy)")
     pl.add_argument("--order", choices=["recent", "oldest"], default="recent",
                     help="排序 (預設 recent)")
     pl.add_argument("--limit", type=int, default=30)

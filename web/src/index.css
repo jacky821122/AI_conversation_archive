@@ -30,6 +30,7 @@
   --color-gemini: #2f6df0;
   --color-claude: #d97757;
   --color-codex: #8557b8;
+  --color-agy: #b87a14;
 
   /* 程式碼區塊（亮色）：柔和暖色，避免大黑/大白跳色 */
   --color-code-bg: #f1ece2;
@@ -53,6 +54,7 @@
   --color-gemini: #6da4ff;
   --color-claude: #e89b80;
   --color-codex: #bd98e8;
+  --color-agy: #e6b34d;
 
   --color-code-bg: #27231d;
   --color-code-ink: #d6cfc2;

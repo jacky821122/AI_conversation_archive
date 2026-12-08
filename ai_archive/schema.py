@@ -38,13 +38,13 @@ class Message:
 
 @dataclass
 class Conversation:
-    id: str  # 例: "chatgpt:<uuid>" / "grok:<uuid>" / "gemini:<hash>" / "claude:<sessionId>" / "codex:<sessionId>"
-    platform: str  # "chatgpt" | "grok" | "gemini" | "claude" | "codex"
+    id: str  # 例: "chatgpt:<uuid>" / "grok:<uuid>" / "gemini:<hash>" / "claude:<sessionId>" / "codex:<sessionId>" / "agy:<conversationId>"
+    platform: str  # "chatgpt" | "grok" | "gemini" | "claude" | "codex" | "agy"
     title: str
     create_time: float | None
     update_time: float | None
     messages: list[Message] = field(default_factory=list)
-    cwd: str | None = None  # 本機 agent（claude/codex）的工作目錄；匯出型平台沒有
+    cwd: str | None = None  # 本機 agent（claude/codex/agy）的工作目錄；匯出型平台沒有
 
     def to_dict(self) -> dict:
         d = {

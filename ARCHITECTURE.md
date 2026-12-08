@@ -6,7 +6,7 @@
 
 ## 目標
 
-把 ChatGPT / Grok / Gemini / Claude Code / Codex 的對話匯出統一成一份個人語料庫，做成可搜尋、
+把 ChatGPT / Grok / Gemini / Claude Code / Codex / Antigravity CLI (agy) 的對話匯出統一成一份個人語料庫，做成可搜尋、
 可問答的第二大腦。兩大目標：
 
 1. **RAG 第二大腦** — 用自然語言問「我之前對 X 的想法」，本地檢索 → 生成端作答附出處。
@@ -30,6 +30,7 @@ ai_archive/
     gemini.py        My Activity JSON → 迷你兩則對話 fragment
     claude.py        ~/.claude/projects/*.jsonl → session 對話（prose only）
     codex.py         ~/.codex/{sessions,archived_sessions}/**/rollout-*.jsonl → session 對話
+    agy.py           ~/.gemini/antigravity-cli/brain/*/…/transcript_full.jsonl → session 對話
   store.py           SQLite schema + FTS5(trigram) + search/get_conversation/...
   embed.py           bge-m3 本地向量化 + 對話分塊（強制 HF_HUB_OFFLINE）
   index.py           建 out/vectors.db（float32 BLOB + 選配 sqlite-vec）+ dense 檢索
@@ -57,6 +58,7 @@ data/ (原始匯出)
   └─ Takeout/…/Gemini Apps_JSON/我的活動.json  Gemini
 ~/.claude/projects/<cwd>/<sessionId>.jsonl    Claude Code（本機直讀，不經 data/）
 ~/.codex/{sessions,archived_sessions}/**/rollout-*.jsonl  Codex（本機直讀）
+~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript_full.jsonl  AGY（本機直讀）
         │  ingest
         ▼
 out/normalized.jsonl   統一格式，一段對話一行（後續所有階段的唯一輸入）
@@ -71,12 +73,12 @@ out/threads.json       Gemini session 還原 overlay
 
 ```jsonc
 {
-  "id": "chatgpt:<uuid>",        // grok:<uuid> / gemini:<hash> / claude:<sessionId> / codex:<sessionId>
+  "id": "chatgpt:<uuid>",        // grok:<uuid> / gemini:<hash> / claude:<sessionId> / codex:<sessionId> / agy:<conversationId>
   "platform": "chatgpt",
   "title": "...",
   "create_time": 1234567890.0,   // epoch 秒
   "update_time": 1234567890.0,
-  "cwd": "/path/to/repo",        // 選填；只有本機 agent 平台（claude/codex）有，取自紀錄本身
+  "cwd": "/path/to/repo",        // 選填；只有本機 agent 平台（claude/codex/agy）有，取自紀錄本身
   "messages": [
     {"role": "user", "text": "...", "time": 1234567890.0, "attachments": []}
   ]
@@ -113,6 +115,7 @@ search --json → {query, project, count, items:[{conv_id, idx, role, text, time
 | `gemini` | `data/**/Gemini Apps_JSON/*.json` | My Activity，1問1答 fragment（見 Gemini session 還原） |
 | `claude` | `~/.claude/projects/<cwd>/<sessionId>.jsonl` | 本機 Claude Code session，一檔一對話，prose only |
 | `codex` | `~/.codex/{sessions,archived_sessions}/**/rollout-*.jsonl` | 本機 Codex session，一檔一對話，prose only |
+| `agy` | `~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript_full.jsonl` | 本機 Antigravity CLI session，一檔一對話，prose only |
 
 > **內嵌標註清理（`_util.clean_text`，ChatGPT/Grok 共用）**：ChatGPT 把連結/entity/product 等
 > 以私有區 unicode（U+E200..E201 包夾、U+E202 分段）內嵌進文字流，Grok 用 `<grok:render>` 標籤。
@@ -182,6 +185,27 @@ search --json → {query, project, count, items:[{conv_id, idx, role, text, time
 
 回歸檢查：`PYTHONPATH=. uv run python scripts/verify_codex_parser.py`（純 stdlib 合成 fixture，
 涵蓋舊／新事件、重複、雜訊、截斷、路徑覆蓋、封存、CLI 冪等與檢索；不使用真實語料）。
+
+### Antigravity CLI（agy）紀錄
+
+來源預設為 `~/.gemini/antigravity-cli`；可用 `ingest --agy-path <dir>` 或 `AGY_HOME` 覆蓋，
+目錄不存在時靜默跳過。維持 `parse(data_dir)` registry 契約，下游零平台分支。
+
+- **對話本體**：優先讀 `brain/<conversationId>/.system_generated/logs/transcript_full.jsonl`
+  （完整未截斷），缺檔才退回 `transcript.jsonl`。`id=agy:<conversationId>`，冪等。
+- **USER_INPUT 抽詞**：抽 `<USER_REQUEST>...</USER_REQUEST>` 內的真人發言，去掉附加的
+  `<ADDITIONAL_METADATA>` 與 `<USER_SETTINGS_CHANGE>`；無標籤時退回清理已知系統區塊後的純文字。
+- **PLANNER_RESPONSE 僅留 prose**：跳過 `status == "ERROR"` 與空 `content`（純工具呼叫步），
+  不收 `thinking`、`tool_calls`；`GENERIC`（工具輸出）、`SYSTEM_MESSAGE`（hook／系統通知）與
+  `ERROR_MESSAGE` 一律略過。
+- **中繼資料**：唯讀開啟同目錄的 `conversation_summaries.db`（WAL 權限受限時退回 `immutable=1`，
+  缺檔或損壞時優雅降級）。從 `workspace_uris` 取首個 `file://` 轉為 `cwd`（支援 `--project`），
+  `title` 有值優先採用、空值退回首則 user 訊息前 60 字；`parent_conversation_id`、`nesting_depth > 0`
+  或出現在 `conversation_parents` 的子 agent session 一律略過。
+- **噪音與截斷**：無 user 或 assistant 文字即丟棄；`AGY_EXCLUDE_PROMPTS`／`--agy-exclude-prompts`
+  可依首則 user 訊息前綴排除整段；讀取用 `errors="replace"` 容忍多位元組字元截斷。
+
+回歸檢查：`uv run python -m unittest tests/test_agy_parser.py tests/test_project_filter.py tests/test_truncated_session.py`。
 
 ## 中文檢索（trigram）
 
