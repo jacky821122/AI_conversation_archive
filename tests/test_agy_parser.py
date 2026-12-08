@@ -1,10 +1,12 @@
 """Antigravity CLI (agy) parser 單元測試（全用合成 fixture，不依賴本機真實紀錄）。"""
 
+import io
 import json
 import os
 import sqlite3
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
@@ -295,6 +297,96 @@ class AgyParserTests(unittest.TestCase):
 
             with mock.patch.dict(os.environ, {"AGY_HOME": str(root / "does-not-exist")}):
                 self.assertEqual(list(agy.parse("ignored")), [])
+
+    def test_db_query_error_preserves_subagents_and_warns_stderr(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _init_summaries_db(
+                root,
+                rows=[],
+                parents=[("sub-1", "parent-1")],
+            )
+            _write_transcript(root, "sub-1", [_user_record("sub"), _planner_record("reply")])
+            _write_transcript(root, "top-1", [_user_record("top"), _planner_record("reply")])
+
+            real_conn = sqlite3.connect(root / "conversation_summaries.db")
+
+            class _LockedOnSummaries:
+                def execute(self, sql, *args, **kwargs):
+                    if "FROM conversation_summaries" in sql:
+                        raise sqlite3.OperationalError("database is locked")
+                    return real_conn.execute(sql, *args, **kwargs)
+
+                def close(self):
+                    real_conn.close()
+
+            err_buf = io.StringIO()
+            with (
+                mock.patch.dict(os.environ, {"AGY_HOME": str(root), "AGY_EXCLUDE_PROMPTS": ""}),
+                mock.patch.object(agy, "_open_readonly_sqlite", return_value=_LockedOnSummaries()),
+                redirect_stderr(err_buf),
+            ):
+                convs = list(agy.parse("ignored"))
+
+            self.assertEqual([c.id for c in convs], ["agy:top-1"])
+            self.assertIn("conversation_summaries.db", err_buf.getvalue())
+
+    def test_missing_conversation_id_column_preserves_subagents_and_warns_stderr(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            conn = sqlite3.connect(root / "conversation_summaries.db")
+            conn.execute("CREATE TABLE conversation_summaries (title TEXT)")
+            conn.execute("CREATE TABLE conversation_parents (conversation_id TEXT PRIMARY KEY, parent_id TEXT)")
+            conn.execute("INSERT INTO conversation_parents VALUES ('sub-1', 'parent-1')")
+            conn.commit()
+            conn.close()
+
+            _write_transcript(root, "sub-1", [_user_record("sub"), _planner_record("reply")])
+            _write_transcript(root, "top-1", [_user_record("top"), _planner_record("reply")])
+
+            err_buf = io.StringIO()
+            with (
+                mock.patch.dict(os.environ, {"AGY_HOME": str(root), "AGY_EXCLUDE_PROMPTS": ""}),
+                redirect_stderr(err_buf),
+            ):
+                convs = list(agy.parse("ignored"))
+
+            self.assertEqual([c.id for c in convs], ["agy:top-1"])
+            self.assertIn("conversation_summaries.db", err_buf.getvalue())
+
+    def test_non_string_created_at_does_not_crash(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_transcript(
+                root,
+                "num-ts",
+                [
+                    {
+                        "type": "USER_INPUT",
+                        "source": "USER_EXPLICIT",
+                        "status": "DONE",
+                        "created_at": 1765190000,
+                        "content": "<USER_REQUEST>\nhello\n</USER_REQUEST>",
+                    },
+                    {
+                        "type": "PLANNER_RESPONSE",
+                        "source": "MODEL",
+                        "status": "DONE",
+                        "created_at": 1765190005.5,
+                        "content": "world",
+                    },
+                ],
+            )
+            with mock.patch.dict(os.environ, {"AGY_HOME": str(root), "AGY_EXCLUDE_PROMPTS": ""}):
+                convs = list(agy.parse("ignored"))
+
+            self.assertEqual(len(convs), 1)
+            self.assertEqual([(m.role, m.text, m.time) for m in convs[0].messages], [
+                ("user", "hello", None),
+                ("assistant", "world", None),
+            ])
+            self.assertIsNone(convs[0].create_time)
+            self.assertIsNone(convs[0].update_time)
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
@@ -98,16 +99,29 @@ def _first_workspace(raw: str | None) -> str | None:
 
 
 def _open_readonly_sqlite(db_path: Path) -> sqlite3.Connection | None:
-    """唯讀開啟 conversation_summaries.db；WAL 無法建 -shm 時退回 immutable。"""
+    """唯讀開啟 conversation_summaries.db；WAL 無法建 -shm 或鎖定時退回 immutable 並警告。"""
     if not db_path.is_file():
         return None
     uri_base = db_path.resolve().as_uri()
+    ro_err: sqlite3.Error | None = None
     for suffix in ("?mode=ro", "?mode=ro&immutable=1"):
         try:
             conn = sqlite3.connect(f"{uri_base}{suffix}", uri=True, timeout=2.0)
             conn.execute("SELECT 1 FROM sqlite_master LIMIT 1")
+            if ro_err is not None:
+                print(
+                    f"[agy] 警告：{db_path} 唯讀開啟失敗（{ro_err}），已改用 immutable 模式讀取",
+                    file=sys.stderr,
+                )
             return conn
-        except sqlite3.Error:
+        except sqlite3.Error as err:
+            if ro_err is None:
+                ro_err = err
+            else:
+                print(
+                    f"[agy] 警告：無法讀取 {db_path}（{err}），略過 cwd／標題／子 agent 中繼資料",
+                    file=sys.stderr,
+                )
             try:
                 conn.close()
             except Exception:
@@ -121,6 +135,7 @@ def _load_metadata(root: Path) -> dict[str, _ConvMeta]:
     if conn is None:
         return {}
     meta: dict[str, _ConvMeta] = {}
+    subagents: set[str] = set()
     try:
         with contextlib.closing(conn):
             tables = {
@@ -129,7 +144,6 @@ def _load_metadata(root: Path) -> dict[str, _ConvMeta]:
                     "SELECT name FROM sqlite_master WHERE type='table'"
                 )
             }
-            subagents: set[str] = set()
             if "conversation_parents" in tables:
                 for row in conn.execute(
                     "SELECT conversation_id FROM conversation_parents"
@@ -143,35 +157,42 @@ def _load_metadata(root: Path) -> dict[str, _ConvMeta]:
                     for row in conn.execute("PRAGMA table_info(conversation_summaries)")
                 }
                 if "conversation_id" not in cols:
-                    return {}
-                wanted = [
-                    "conversation_id",
-                    "title" if "title" in cols else "''",
-                    "workspace_uris" if "workspace_uris" in cols else "''",
-                    "parent_conversation_id" if "parent_conversation_id" in cols else "''",
-                    "nesting_depth" if "nesting_depth" in cols else "0",
-                ]
-                sql = f"SELECT {', '.join(wanted)} FROM conversation_summaries"
-                for cid, title, ws_uris, parent_id, depth in conn.execute(sql):
-                    if not isinstance(cid, str) or not cid:
-                        continue
-                    is_sub = (
-                        cid in subagents
-                        or bool(isinstance(parent_id, str) and parent_id.strip())
-                        or bool(isinstance(depth, (int, float)) and depth > 0)
+                    print(
+                        f"[agy] 警告：{db_path} 的 conversation_summaries 缺 conversation_id 欄位，"
+                        "已保留子 agent 清單並略過其餘中繼資料",
+                        file=sys.stderr,
                     )
-                    clean_title = title.strip() if isinstance(title, str) and title.strip() else None
-                    meta[cid] = _ConvMeta(
-                        title=clean_title,
-                        cwd=_first_workspace(ws_uris),
-                        is_subagent=is_sub,
-                    )
-
-            for cid in subagents:
-                if cid not in meta:
-                    meta[cid] = _ConvMeta(is_subagent=True)
-    except sqlite3.Error:
-        return {}
+                else:
+                    wanted = [
+                        "conversation_id",
+                        "title" if "title" in cols else "''",
+                        "workspace_uris" if "workspace_uris" in cols else "''",
+                        "parent_conversation_id" if "parent_conversation_id" in cols else "''",
+                        "nesting_depth" if "nesting_depth" in cols else "0",
+                    ]
+                    sql = f"SELECT {', '.join(wanted)} FROM conversation_summaries"
+                    for cid, title, ws_uris, parent_id, depth in conn.execute(sql):
+                        if not isinstance(cid, str) or not cid:
+                            continue
+                        is_sub = (
+                            cid in subagents
+                            or bool(isinstance(parent_id, str) and parent_id.strip())
+                            or bool(isinstance(depth, (int, float)) and depth > 0)
+                        )
+                        clean_title = title.strip() if isinstance(title, str) and title.strip() else None
+                        meta[cid] = _ConvMeta(
+                            title=clean_title,
+                            cwd=_first_workspace(ws_uris),
+                            is_subagent=is_sub,
+                        )
+    except sqlite3.Error as err:
+        print(
+            f"[agy] 警告：讀取 {db_path} 中途失敗（{err}），已保留部分中繼資料",
+            file=sys.stderr,
+        )
+    for cid in subagents:
+        if cid not in meta:
+            meta[cid] = _ConvMeta(is_subagent=True)
     return meta
 
 
@@ -239,7 +260,8 @@ def _parse_file(path: str, meta: _ConvMeta | None = None) -> Conversation | None
                 text = _extract_user_text(rec.get("content") or "")
                 if not text:
                     continue
-                t = iso_to_epoch(rec.get("created_at") or "")
+                ts = rec.get("created_at")
+                t = iso_to_epoch(ts) if isinstance(ts, str) else None
                 messages.append(Message(role="user", text=text, time=t))
             elif rec_type == "PLANNER_RESPONSE":
                 if rec.get("status") == "ERROR":
@@ -250,7 +272,8 @@ def _parse_file(path: str, meta: _ConvMeta | None = None) -> Conversation | None
                 text = raw.strip()
                 if not text:
                     continue
-                t = iso_to_epoch(rec.get("created_at") or "")
+                ts = rec.get("created_at")
+                t = iso_to_epoch(ts) if isinstance(ts, str) else None
                 messages.append(Message(role="assistant", text=text, time=t))
 
     user_msgs = [m for m in messages if m.role == "user" and m.text]

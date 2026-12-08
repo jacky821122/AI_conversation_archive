@@ -78,15 +78,22 @@ AGY 對應旗標為 `--agy-path <dir>`、`--agy-exclude-prompts '<前綴1,前綴
 `skills/ai-conversation/` 是給 Claude Code / Codex / agy 用的 agent skill（用上面的 `search`/`list`/`get`
 查過往對話）。安裝：把該目錄 symlink 到對應工具的 `skills/` 目錄。
 
-試匯入 AGY 或 Codex（獨立輸出，不覆蓋現有語料庫）：
+試匯入 AGY（獨立輸出，不覆蓋現有語料庫）：
 
 ```bash
 uv run python -m ai_archive.cli --out out/agy-preview ingest --platforms agy
 uv run python -m ai_archive.cli --out out/agy-preview list --platform agy --json
 ```
 
-正式語料庫要保留其他平台，請重跑預設全平台 `ingest`，不要對正式 `out/` 使用
-`--platforms codex`（`ingest` 會覆蓋輸出）。要納入語意檢索／RAG，再重跑 `index`。
+試匯入 Codex（獨立輸出，不覆蓋現有語料庫）：
+
+```bash
+uv run python -m ai_archive.cli --out out/codex-preview ingest --platforms codex
+uv run python -m ai_archive.cli --out out/codex-preview list --platform codex --json
+```
+
+正式語料庫要保留其他平台，請重跑預設全平台 `ingest`，不要對正式 `out/` 使用單一平台的
+`--platforms`（例如 `--platforms codex` 或 `--platforms agy`，`ingest` 會覆蓋輸出）。要納入語意檢索／RAG，再重跑 `index`。
 
 ### 完整刷新順序（含 Gemini session 還原）
 
