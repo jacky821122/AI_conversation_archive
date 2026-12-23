@@ -5,8 +5,8 @@
 
 前置（見 docs/dev-visual-testing.md）：
     pip install -r requirements-dev.txt
-    playwright install chromium
-    # Linux 另需： playwright install-deps chromium  (需 sudo)
+    # 瀏覽器第一次執行時自動下載到本專案的 venv 裡，不必手動 playwright install
+    # Linux 若缺系統函式庫，執行時會印出要跑的 sudo 指令
 
 用法（先確保 web 已啟動，例如 `python -m ai_archive.cli web`）：
     python scripts/shoot.py                       # 預設打 http://127.0.0.1:8765
@@ -14,9 +14,7 @@
     python scripts/shoot.py --only mobile         # 只跑手機情境
     python scripts/shoot.py --conv 'claude:xxxx'  # 對話頁指定某段（預設取最近一段）
 
-若 playwright 自帶的瀏覽器沒下載（或版本對不上），可指向已存在的 chromium：
-    PLAYWRIGHT_CHROMIUM=$HOME/.cache/ms-playwright/chromium_headless_shell-<build>/chrome-headless-shell-linux64/chrome-headless-shell \
-        python scripts/shoot.py
+下載不了時會自動改用本機現成的 Chromium；要指定某一顆就設 PLAYWRIGHT_CHROMIUM=<執行檔>。
 
 輸出： out/shots/<scenario>.png （out/ 已 gitignore——截圖含真實對話，絕不上 public repo）。
 """
@@ -26,6 +24,8 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+
+from pw_browser import Unavailable, chromium
 
 # iPhone 13/14 邏輯解析度（直式）；桌面用一般寬螢幕。
 MOBILE = {"width": 390, "height": 844}
@@ -40,24 +40,10 @@ def _save_path(name: str) -> str:
 
 
 def run(base_url: str, only: str | None, conv: str | None = None) -> None:
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
-        sys.exit(
-            "需要 dev 依賴：pip install -r requirements-dev.txt && "
-            "playwright install chromium"
-        )
-
     os.makedirs(OUT_DIR, exist_ok=True)
     saved: list[str] = []
 
-    # 若設了 PLAYWRIGHT_CHROMIUM，用系統瀏覽器（繞過 playwright 自帶下載與 OS 檢查；
-    # 例：playwright 尚未支援某新版 OS 時，指向 snap/apt 裝的 chromium）。
-    exe = os.environ.get("PLAYWRIGHT_CHROMIUM") or None
-
-    with sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=exe)  # headless 預設 True
-
+    with chromium() as browser:
         # ---- 桌面情境 ----
         if only in (None, "desktop"):
             page = browser.new_page(viewport=DESKTOP)
@@ -148,8 +134,6 @@ def run(base_url: str, only: str | None, conv: str | None = None) -> None:
                 print(f"（跳過 {label}-conversation：語料庫沒有對話）")
             page.close()
 
-        browser.close()
-
     print("已輸出：")
     for name in saved:
         print(f"  {_save_path(name)}")
@@ -163,7 +147,10 @@ def main() -> None:
                     help="只跑某一種版型（預設兩種都跑）")
     ap.add_argument("--conv", help="對話頁要截哪一段（conv id）；預設取最近一段")
     args = ap.parse_args()
-    run(args.base_url, args.only, args.conv)
+    try:
+        run(args.base_url, args.only, args.conv)
+    except Unavailable as e:
+        sys.exit(f"沒有可用的瀏覽器：{e}")
 
 
 if __name__ == "__main__":

@@ -12,71 +12,32 @@ sticky 標題、互動結果等。**不需要 GUI / X server**——Chromium 離
 
 ```bash
 pip install -r requirements-dev.txt
-playwright install chromium          # 下載自帶 Chromium（約 150MB）
 ```
 
-Linux（含 WSL）另需系統函式庫：
+第一次跑 `scripts/shoot.py` 時會自動下載瀏覽器（約 110MB），不必執行 `playwright install`。
+Linux（含 WSL）若缺系統函式庫，會印出要執行的 sudo 指令；macOS / Windows 不需要。
 
-```bash
-playwright install-deps chromium     # 需 sudo；裝 libnss3、libatk… 等
-```
+### 瀏覽器放在哪、為什麼
 
-macOS / Windows 不需要 `install-deps`。
+放在本專案 venv 的 playwright 套件裡，跟著 venv 建立和刪除（`scripts/pw_browser.py`）。
 
-`requirements-dev.txt` 目前 pin 在 `playwright==1.60.0`。
+Playwright 預設放在全機共用的 `~/.cache/ms-playwright/`。每個 playwright 版本只認一個
+瀏覽器 build，而任何專案執行 `playwright install` 時，都會刪掉它認為沒人用的 build。所以
+只 pin Python 套件仍然會壞：本專案 pin 著 `1.60.0`，需要的 build 1223 還是被別的專案刪掉過。
 
-### 為什麼 pin 了還是可能對不齊：lib 與 browser 是兩條版本線
+### 啟動順序
 
-pin 只鎖得住 Python 套件。**瀏覽器不是 Python 套件、不在 venv 裡**——`playwright install`
-會把它下載到 `~/.cache/ms-playwright/` 這個全機共用快取（跨 venv、跨專案，連 npm 版的
-playwright 都共用同一個目錄），`pip install -r` 完全不會碰它。
+1. 設了 `PLAYWRIGHT_CHROMIUM=<執行檔>` 就只用它。
+2. 本專案自己的瀏覽器。
+3. 沒有就下載，最多等 180 秒；失敗後一天內不再重試（訊息會寫出要刪哪個檔案才會立刻重試）。
+4. 下載不了（例：Zscaler / 企業憑證代理擋住）就改用本機現成的 Chromium 或 Chrome，並印出用了哪一顆。
+5. 都不行才停止，並說明原因。
 
-而每個 playwright 版本硬綁一個 chromium build 編號（`1.60.0` → build **1223**）。若快取
-裡只有其他工具下載的別的 build，啟動會直接失敗：
+`pip` / `uv` 連 pypi 出現 `invalid peer certificate: UnknownIssuer` 時，`uv` 加 `--native-tls`
+或設 `UV_NATIVE_TLS=1` 改用系統 CA。
 
-```
-Executable doesn't exist at ~/.cache/ms-playwright/chromium_headless_shell-1223/...
-```
-
-兩條路：補下載對應 build（`playwright install chromium`），或改用快取裡已存在的 build
-（見下面的 `PLAYWRIGHT_CHROMIUM`，不必連網）。
-
-### 在有 Zscaler / 企業憑證代理的機器
-
-`playwright install chromium` 會從 CDN 下載 binary，可能撞憑證；`pip` / `uv` 連 pypi 也
-可能出現 `invalid peer certificate: UnknownIssuer`（`uv` 需加 `--native-tls` 或
-`UV_NATIVE_TLS=1` 才改用系統 CA）。依該機器的憑證設定處理（本專案不替特定機器內建
-workaround）；若只是要跑截圖，用下面的 `PLAYWRIGHT_CHROMIUM` 完全不用連網。
-
-### `PLAYWRIGHT_CHROMIUM`：指定現成的瀏覽器，跳過下載
-
-`scripts/shoot.py` 讀這個環境變數；設了就用它，跳過 playwright 自帶下載與 OS 檢查。
-三種用得上的情況：
-
-**1. 快取裡有別的 build（build 編號對不上）**
-
-```bash
-ls ~/.cache/ms-playwright/          # 看有哪些 build
-PLAYWRIGHT_CHROMIUM=$HOME/.cache/ms-playwright/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell \
-    python scripts/shoot.py
-```
-
-差幾個 build 通常照跑；真的開不起來再換另一顆試。
-
-**2. 下載被憑證代理擋住** —— 同上，完全不用連網。
-
-**3. playwright 尚未支援的新版 OS**
-
-若 `playwright install chromium` 報 `does not support chromium on <os>`（OS 比 playwright
-的對照表新），改用系統瀏覽器：
-
-```bash
-sudo snap install chromium           # Ubuntu：snap 或 apt
-which chromium                       # 例 /snap/bin/chromium
-PLAYWRIGHT_CHROMIUM=/snap/bin/chromium python scripts/shoot.py
-```
-
-等 playwright 之後支援該 OS，移除環境變數、改回 `playwright install chromium` 即可。
+`scripts/pw_browser.py` 是複製來的，正本在
+[visual-answer](https://github.com/jacky821122/visual-answer) 這個 skill 的 `scripts/`；要改先改正本，再整份複製過來。
 
 ## 用法
 
